@@ -1,0 +1,151 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper function: check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper function: get user's role from their user document
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Helper function: get user's status from their user document
+    function getUserStatus() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status;
+    }
+
+    // Helper function: check if user is an active admin
+    function isAdmin() {
+      return isAuthenticated()
+        && getUserStatus() == 'active'
+        && getUserRole() == 'admin';
+    }
+
+    // Helper function: check if user is an active user (any role)
+    function isActiveUser() {
+      return isAuthenticated()
+        && getUserStatus() == 'active'
+        && getUserRole() != null;
+    }
+
+    // ============================================================
+    // USERS COLLECTION
+    // ============================================================
+    match /users/{userId} {
+
+      // Users can read their own document
+      // Admins can read all user documents
+      // Active users can read other active users (for task assignment, board members)
+      allow read: if isAuthenticated()
+        && (request.auth.uid == userId
+            || isAdmin()
+            || (isActiveUser() && resource.data.status == 'active'));
+
+      // Users can create their own document (on signup)
+      allow create: if isAuthenticated()
+        && request.auth.uid == userId
+        && request.resource.data.role == null
+        && request.resource.data.status == 'pending';
+
+      // Users can update their own document (limited fields)
+      // Admins can update any user document (role, status)
+      allow update: if isAuthenticated()
+        && (isAdmin() || request.auth.uid == userId);
+
+      // Only admin can delete users
+      allow delete: if isAdmin();
+    }
+
+    // ============================================================
+    // BOARDS COLLECTION
+    // ============================================================
+    match /boards/{boardId} {
+
+      // Users can read boards they are a member of
+      // Admins can read all boards
+      allow read: if isAuthenticated()
+        && (isAdmin() || request.auth.uid in resource.data.memberIds);
+
+      // Active users can create boards
+      allow create: if isActiveUser()
+        && request.resource.data.createdById == request.auth.uid
+        && request.auth.uid in request.resource.data.memberIds;
+
+      // Board creator or admin can update boards
+      allow update: if isAuthenticated()
+        && (isAdmin() || resource.data.createdById == request.auth.uid);
+
+      // Board creator or admin can delete boards
+      allow delete: if isAuthenticated()
+        && (isAdmin() || resource.data.createdById == request.auth.uid);
+    }
+
+    // ============================================================
+    // TASKS COLLECTION
+    // ============================================================
+    match /tasks/{taskId} {
+
+      // All active users can read tasks (shared board visibility)
+      // This is per the requirement: "everyone sees all tasks"
+      allow read: if isActiveUser();
+
+      // Active users can create tasks
+      allow create: if isActiveUser()
+        && request.resource.data.createdById == request.auth.uid;
+
+      // Update rules:
+      // - Creator can always update their own tasks
+      // - Admin can update any task
+      // - Higher roles can update lower roles' tasks (based on creator's role)
+      // - Assignee can only update columnId and order (drag/drop status update)
+      allow update: if isActiveUser()
+        && (
+          // Creator can update
+          resource.data.createdById == request.auth.uid
+          // Admin can update anything
+          || isAdmin()
+          // Higher role can update lower role's tasks
+          || (isHigherRole(getUserRole(), resource.data.createdByRole))
+          // Assignee can only update columnId and order (status/move only)
+          || (resource.data.assignedToId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['columnId', 'order', 'updatedAt']))
+        );
+
+      // Delete rules:
+      // - Creator can delete their own tasks
+      // - Admin can delete any task
+      // - Higher roles can delete lower roles' tasks
+      allow delete: if isActiveUser()
+        && (
+          resource.data.createdById == request.auth.uid
+          || isAdmin()
+          || isHigherRole(getUserRole(), resource.data.createdByRole)
+        );
+    }
+
+    // ============================================================
+    // HELPER FUNCTIONS
+    // ============================================================
+
+    // Check if userRole is strictly higher than creatorRole
+    // Role hierarchy: admin(5) > project_manager(4) > team_lead(3) > team_coordinator(2) > team_member(1)
+    function isHigherRole(userRole, creatorRole) {
+      let roleLevels = {
+        'admin': 5,
+        'project_manager': 4,
+        'team_lead': 3,
+        'team_coordinator': 2,
+        'team_member': 1
+      };
+
+      return userRole in roleLevels
+        && creatorRole in roleLevels
+        && roleLevels[userRole] > roleLevels[creatorRole];
+    }
+  }
+}

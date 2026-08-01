@@ -35,14 +35,17 @@ import {
   deleteTask,
   moveTask,
   reorderTasks,
+  updateBoardColumns,
 } from '../lib/firestore'
-import { canDragTask, canDeleteTask, ROLE_LABELS, ROLE_COLORS } from '../lib/rbac'
+import { canDragTask, canDeleteTask, canEditBoard, ROLE_LABELS, ROLE_COLORS } from '../lib/rbac'
 import Header from '../components/layout/Header'
 import Column from '../components/board/Column'
 import TaskCard from '../components/board/TaskCard'
 import TaskModal from '../components/board/TaskModal'
+import ColumnModal from '../components/board/ColumnModal'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Button from '../components/ui/Button'
+import { Plus } from 'lucide-react'
 
 export default function BoardView() {
   const { boardId } = useParams()
@@ -70,6 +73,18 @@ export default function BoardView() {
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+
+  // Column / Panel Management state
+  const [columnModalOpen, setColumnModalOpen] = useState(false)
+  const [editingColumn, setEditingColumn] = useState(null)
+  const [deleteColumnTarget, setDeleteColumnTarget] = useState(null)
+  const [deletingColumn, setDeletingColumn] = useState(false)
+
+  // Check if current user can manage panels (Admin or Board Owner)
+  const canManageColumns = useMemo(() => {
+    if (!user || !board) return false
+    return canEditBoard(user, board)
+  }, [user, board])
 
   // Sensors for drag & drop
   const sensors = useSensors(
@@ -352,6 +367,72 @@ export default function BoardView() {
     }
   }
 
+  /* ===== COLUMN / PANEL MANAGEMENT ===== */
+  const handleOpenAddColumn = () => {
+    setEditingColumn(null)
+    setColumnModalOpen(true)
+  }
+
+  const handleOpenRenameColumn = (column) => {
+    setEditingColumn(column)
+    setColumnModalOpen(true)
+  }
+
+  const handleSaveColumn = async ({ name, color }) => {
+    const currentColumns = board.columns || []
+    let updatedColumns = []
+
+    if (editingColumn) {
+      // Rename existing column
+      updatedColumns = currentColumns.map((col) =>
+        col.id === editingColumn.id ? { ...col, name, color } : col
+      )
+    } else {
+      // Add new column
+      const newColId = `col-${Date.now()}`
+      updatedColumns = [
+        ...currentColumns,
+        {
+          id: newColId,
+          name,
+          color,
+          order: currentColumns.length,
+        },
+      ]
+    }
+
+    await updateBoardColumns(boardId, updatedColumns)
+  }
+
+  const handleDeleteColumnRequest = (column) => {
+    // Check if column contains any tasks
+    const columnTasks = tasks.filter((t) => t.columnId === column.id)
+    if (columnTasks.length > 0) {
+      alert(
+        `Cannot delete panel "${column.name}" because it contains ${columnTasks.length} task(s). Please move or delete all tasks inside this panel first.`
+      )
+      return
+    }
+    setDeleteColumnTarget(column)
+  }
+
+  const handleConfirmDeleteColumn = async () => {
+    if (!deleteColumnTarget) return
+    setDeletingColumn(true)
+    try {
+      const updatedColumns = (board.columns || []).filter(
+        (col) => col.id !== deleteColumnTarget.id
+      )
+      await updateBoardColumns(boardId, updatedColumns)
+      setDeleteColumnTarget(null)
+    } catch (err) {
+      console.error('Error deleting panel:', err)
+      alert('Failed to delete panel. Please try again.')
+    } finally {
+      setDeletingColumn(false)
+    }
+  }
+
   const clearFilters = () => {
     setSearchQuery('')
     setFilterAssignee('all')
@@ -408,7 +489,7 @@ export default function BoardView() {
                 {board.name}
               </h1>
               {board.description && (
-                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                   {board.description}
                 </p>
               )}
@@ -530,18 +611,32 @@ export default function BoardView() {
           onDragOver={handleDragOver}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex gap-4 h-full items-start">
+          <div className="flex gap-5 h-full items-start">
             {board.columns?.map((column) => (
               <Column
                 key={column.id}
                 column={column}
                 tasks={tasksByColumn[column.id] || []}
                 currentUser={user}
+                canManageColumn={canManageColumns}
                 onEditTask={handleEditTask}
                 onDeleteTask={setDeleteTarget}
                 onAddTask={handleAddTask}
+                onRenameColumn={handleOpenRenameColumn}
+                onDeleteColumn={handleDeleteColumnRequest}
               />
             ))}
+
+            {/* Add Panel Button for Admins / Owners */}
+            {canManageColumns && (
+              <button
+                onClick={handleOpenAddColumn}
+                className="flex items-center justify-center gap-2 w-72 sm:w-80 flex-shrink-0 py-4 px-6 bg-white/60 dark:bg-gray-900/40 hover:bg-white dark:hover:bg-gray-900 border-2 border-dashed border-gray-300 dark:border-gray-700 hover:border-blue-500 dark:hover:border-blue-500 text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 rounded-2xl font-semibold text-sm transition-all shadow-sm group"
+              >
+                <Plus size={18} className="group-hover:scale-110 transition-transform" />
+                <span>Add New Panel</span>
+              </button>
+            )}
           </div>
 
           {/* Drag overlay */}
@@ -573,7 +668,18 @@ export default function BoardView() {
         defaultColumnId={defaultColumnId}
       />
 
-      {/* Delete confirmation */}
+      {/* Column / Panel Modal (Add / Rename) */}
+      <ColumnModal
+        isOpen={columnModalOpen}
+        onClose={() => {
+          setColumnModalOpen(false)
+          setEditingColumn(null)
+        }}
+        onSave={handleSaveColumn}
+        column={editingColumn}
+      />
+
+      {/* Task Delete Confirmation */}
       <ConfirmDialog
         isOpen={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
@@ -582,6 +688,17 @@ export default function BoardView() {
         message={`Are you sure you want to delete "${deleteTarget?.title}"? This action cannot be undone.`}
         confirmText="Delete Task"
         loading={deleting}
+      />
+
+      {/* Panel Delete Confirmation */}
+      <ConfirmDialog
+        isOpen={!!deleteColumnTarget}
+        onClose={() => setDeleteColumnTarget(null)}
+        onConfirm={handleConfirmDeleteColumn}
+        title="Delete Panel"
+        message={`Are you sure you want to delete panel "${deleteColumnTarget?.name}"? Since it contains 0 tasks, this action will remove the panel permanently.`}
+        confirmText="Delete Panel"
+        loading={deletingColumn}
       />
     </div>
   )

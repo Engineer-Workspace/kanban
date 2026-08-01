@@ -37,6 +37,7 @@ export async function createUserDocument(uid, data) {
     email: data.email,
     displayName: data.displayName,
     role: data.role || null,
+    requestedRole: data.requestedRole || null,
     status: data.status || 'pending',
     createdAt: serverTimestamp(),
     approvedBy: null,
@@ -61,17 +62,28 @@ export async function getUserDocument(uid) {
  * Subscribe to current user's document in real-time
  * @param {string} uid
  * @param {function} callback - receives user object
+ * @param {function} errorCallback - receives error
  * @returns {function} unsubscribe
  */
-export function subscribeToUserDocument(uid, callback) {
+export function subscribeToUserDocument(uid, callback, errorCallback) {
   const userRef = doc(db, 'users', uid)
-  return onSnapshot(userRef, (snap) => {
-    if (snap.exists()) {
-      callback({ uid: snap.id, ...snap.data() })
-    } else {
-      callback(null)
+  return onSnapshot(
+    userRef,
+    (snap) => {
+      if (snap.exists()) {
+        callback({ uid: snap.id, ...snap.data() })
+      } else {
+        callback(null)
+      }
+    },
+    (error) => {
+      if (errorCallback) {
+        errorCallback(error)
+      } else {
+        console.error('subscribeToUserDocument error:', error)
+      }
     }
-  })
+  )
 }
 
 /**
@@ -273,6 +285,7 @@ export async function deleteBoard(boardId) {
 
 /**
  * Create a new task
+ * Also adds the assignee to the board's memberIds so they can see the board
  * @param {object} data - Task fields
  * @returns {Promise<string>} task ID
  */
@@ -298,6 +311,23 @@ export async function createTask(data) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   })
+
+  // Add the assignee to the board's memberIds so they can see the board
+  if (data.assignedToId && data.assignedToId !== data.createdById) {
+    const boardRef = doc(db, 'boards', data.boardId)
+    const boardSnap = await getDoc(boardRef)
+    if (boardSnap.exists()) {
+      const boardData = boardSnap.data()
+      const memberIds = boardData.memberIds || []
+      if (!memberIds.includes(data.assignedToId)) {
+        await updateDoc(boardRef, {
+          memberIds: [...memberIds, data.assignedToId],
+          updatedAt: serverTimestamp(),
+        })
+      }
+    }
+  }
+
   return docRef.id
 }
 
@@ -322,7 +352,24 @@ export function subscribeToTasks(boardId, callback) {
 }
 
 /**
+ * Subscribe to all tasks assigned to a specific user (across all boards)
+ * This is a direct query by assignedToId — does not depend on board membership
+ * @param {string} uid - User ID
+ * @param {function} callback
+ * @returns {function} unsubscribe
+ */
+export function subscribeToMyTasks(uid, callback) {
+  const tasksRef = collection(db, 'tasks')
+  const q = query(tasksRef, where('assignedToId', '==', uid))
+  return onSnapshot(q, (snap) => {
+    const tasks = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    callback(tasks)
+  })
+}
+
+/**
  * Update a task
+ * Also adds the new assignee to the board's memberIds if changed
  * @param {string} taskId
  * @param {object} data
  */
@@ -332,6 +379,28 @@ export async function updateTask(taskId, data) {
     ...data,
     updatedAt: serverTimestamp(),
   })
+
+  // If assignee changed, add the new assignee to the board's memberIds
+  if (data.assignedToId) {
+    const taskSnap = await getDoc(taskRef)
+    if (taskSnap.exists()) {
+      const taskData = taskSnap.data()
+      if (taskData.boardId) {
+        const boardRef = doc(db, 'boards', taskData.boardId)
+        const boardSnap = await getDoc(boardRef)
+        if (boardSnap.exists()) {
+          const boardData = boardSnap.data()
+          const memberIds = boardData.memberIds || []
+          if (!memberIds.includes(data.assignedToId)) {
+            await updateDoc(boardRef, {
+              memberIds: [...memberIds, data.assignedToId],
+              updatedAt: serverTimestamp(),
+            })
+          }
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -372,6 +441,163 @@ export async function reorderTasks(tasks) {
     return updateDoc(taskRef, { order: t.order, columnId: t.columnId, updatedAt: serverTimestamp() })
   })
   await Promise.all(promises)
+}
+
+/**
+ * Delete a user document (Admin only)
+ * @param {string} uid
+ */
+export async function deleteUserDocument(uid) {
+  const userRef = doc(db, 'users', uid)
+  await deleteDoc(userRef)
+}
+
+/* ============================================================
+   BACKUP & RESTORE
+   ============================================================ */
+
+/**
+ * Export a complete JSON snapshot of all database collections (users, boards, tasks)
+ * @returns {Promise<object>} Backup data object
+ */
+export async function exportFullDatabaseBackup() {
+  // Fetch all users
+  const usersRef = collection(db, 'users')
+  const usersSnap = await getDocs(usersRef)
+  const users = usersSnap.docs.map((d) => {
+    const data = d.data()
+    return {
+      uid: d.id,
+      ...data,
+      createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || null,
+      updatedAt: data.updatedAt?.toDate?.()?.toISOString() || data.updatedAt || null,
+    }
+  })
+
+  // Fetch all boards
+  const boardsRef = collection(db, 'boards')
+  const boardsSnap = await getDocs(boardsRef)
+  const boards = boardsSnap.docs.map((d) => {
+    const data = d.data()
+    return {
+      id: d.id,
+      ...data,
+      createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || null,
+      updatedAt: data.updatedAt?.toDate?.()?.toISOString() || data.updatedAt || null,
+    }
+  })
+
+  // Fetch all tasks
+  const tasksRef = collection(db, 'tasks')
+  const tasksSnap = await getDocs(tasksRef)
+  const tasks = tasksSnap.docs.map((d) => {
+    const data = d.data()
+    return {
+      id: d.id,
+      ...data,
+      dueDate: data.dueDate?.toDate?.()?.toISOString() || data.dueDate || null,
+      createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || null,
+      updatedAt: data.updatedAt?.toDate?.()?.toISOString() || data.updatedAt || null,
+    }
+  })
+
+  const backupObj = {
+    appName: 'KanbanFlow',
+    version: '1.0',
+    exportedAt: new Date().toISOString(),
+    counts: {
+      users: users.length,
+      boards: boards.length,
+      tasks: tasks.length,
+    },
+    data: {
+      users,
+      boards,
+      tasks,
+    },
+  }
+
+  return backupObj
+}
+
+/**
+ * Restore database from a backup JSON object
+ * @param {object} backupObj
+ */
+export async function importFullDatabaseRestore(backupObj) {
+  if (!backupObj || !backupObj.data) {
+    throw new Error('Invalid backup file format')
+  }
+
+  const { users = [], boards = [], tasks = [] } = backupObj.data
+
+  // Restore Users
+  for (const user of users) {
+    const { uid, ...userData } = user
+    if (!uid) continue
+    const userRef = doc(db, 'users', uid)
+    await setDoc(userRef, {
+      ...userData,
+      createdAt: userData.createdAt ? toTimestamp(userData.createdAt) : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  }
+
+  // Restore Boards
+  for (const board of boards) {
+    const { id, ...boardData } = board
+    if (!id) continue
+    const boardRef = doc(db, 'boards', id)
+    await setDoc(boardRef, {
+      ...boardData,
+      createdAt: boardData.createdAt ? toTimestamp(boardData.createdAt) : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  }
+
+  // Restore Tasks
+  for (const task of tasks) {
+    const { id, ...taskData } = task
+    if (!id) continue
+    const taskRef = doc(db, 'tasks', id)
+    await setDoc(taskRef, {
+      ...taskData,
+      dueDate: taskData.dueDate ? toTimestamp(taskData.dueDate) : null,
+      createdAt: taskData.createdAt ? toTimestamp(taskData.createdAt) : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  }
+}
+
+/**
+ * Save backup schedule settings
+ * @param {object} config - { frequency, lastBackupAt, updatedBy }
+ */
+export async function saveBackupScheduleConfig(config) {
+  const configRef = doc(db, 'settings', 'backup_config')
+  await setDoc(
+    configRef,
+    {
+      ...config,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  )
+}
+
+/**
+ * Subscribe to backup schedule settings
+ * @param {function} callback
+ */
+export function subscribeToBackupConfig(callback) {
+  const configRef = doc(db, 'settings', 'backup_config')
+  return onSnapshot(configRef, (snap) => {
+    if (snap.exists()) {
+      callback({ id: snap.id, ...snap.data() })
+    } else {
+      callback(null)
+    }
+  })
 }
 
 /* ============================================================

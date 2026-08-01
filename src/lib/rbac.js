@@ -36,14 +36,22 @@ export const ROLE_LEVELS = {
   [ROLES.TEAM_MEMBER]: 1,
 }
 
-// Role display names
+// Role display names (mapped to user's naming convention)
 export const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Administrator',
-  [ROLES.PROJECT_MANAGER]: 'Project Manager',
-  [ROLES.TEAM_LEAD]: 'Team Lead',
-  [ROLES.TEAM_COORDINATOR]: 'Team Coordinator',
-  [ROLES.TEAM_MEMBER]: 'Team Member',
+  [ROLES.PROJECT_MANAGER]: 'Manager',
+  [ROLES.TEAM_LEAD]: 'Lead',
+  [ROLES.TEAM_COORDINATOR]: 'Coordinator',
+  [ROLES.TEAM_MEMBER]: 'Researcher',
 }
+
+// Roles available for selection during signup (excludes Admin)
+export const SIGNUP_ROLES = [
+  ROLES.PROJECT_MANAGER,
+  ROLES.TEAM_LEAD,
+  ROLES.TEAM_COORDINATOR,
+  ROLES.TEAM_MEMBER,
+]
 
 // Role badge colors (Tailwind classes)
 export const ROLE_COLORS = {

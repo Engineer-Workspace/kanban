@@ -45,12 +45,45 @@ export function AuthProvider({ children }) {
     if (!currentUser) return
 
     setLoading(true)
-    const unsubscribeDoc = subscribeToUserDocument(currentUser.uid, (profile) => {
-      setUserProfile(profile)
-      setLoading(false)
-    })
 
-    return unsubscribeDoc
+    // Timeout fallback: if Firestore doesn't respond in 10 seconds, stop loading
+    // This prevents infinite loading if Firestore rules block access
+    const timeoutId = setTimeout(() => {
+      setLoading(false)
+    }, 10000)
+
+    const unsubscribeDoc = subscribeToUserDocument(
+      currentUser.uid,
+      async (profile) => {
+        clearTimeout(timeoutId)
+        // If profile doesn't exist, auto-create it (fallback)
+        if (!profile) {
+          try {
+            await createUserDocument(currentUser.uid, {
+              email: currentUser.email,
+              displayName: currentUser.displayName || '',
+              role: null,
+              status: 'pending',
+            })
+          } catch (err) {
+            console.error('Auto-create profile failed:', err)
+          }
+        }
+        setUserProfile(profile)
+        setLoading(false)
+      },
+      (error) => {
+        clearTimeout(timeoutId)
+        console.error('Firestore subscription error:', error)
+        setUserProfile(null)
+        setLoading(false)
+      }
+    )
+
+    return () => {
+      clearTimeout(timeoutId)
+      unsubscribeDoc()
+    }
   }, [currentUser])
 
   /**
@@ -58,7 +91,7 @@ export function AuthProvider({ children }) {
    * - If admin code is provided and matches, register as admin with active status
    * - Otherwise, register as pending (awaiting admin approval)
    */
-  const signup = useCallback(async (email, password, displayName, adminCode = '') => {
+  const signup = useCallback(async (email, password, displayName, adminCode = '', requestedRole = null) => {
     // Create auth account
     const credential = await createUserWithEmailAndPassword(auth, email, password)
     const user = credential.user
@@ -70,12 +103,24 @@ export function AuthProvider({ children }) {
     const isAdmin = adminCode && adminCode === ADMIN_SIGNUP_CODE
 
     // Create user document in Firestore
-    await createUserDocument(user.uid, {
-      email,
-      displayName,
-      role: isAdmin ? ROLES.ADMIN : null,
-      status: isAdmin ? 'active' : 'pending',
-    })
+    // If this fails (e.g., Firestore rules), we still have the auth account
+    // The error will be caught by the caller
+    try {
+      await createUserDocument(user.uid, {
+        email,
+        displayName,
+        role: isAdmin ? ROLES.ADMIN : null,
+        requestedRole: isAdmin ? null : requestedRole,
+        status: isAdmin ? 'active' : 'pending',
+      })
+    } catch (firestoreError) {
+      console.error('Firestore write error during signup:', firestoreError)
+      // Throw a more descriptive error
+      throw new Error(
+        'Account created but profile save failed. Please check Firestore security rules in Firebase Console. ' +
+        'Make sure to deploy the firestore.rules file. Error: ' + firestoreError.message
+      )
+    }
 
     return user
   }, [])

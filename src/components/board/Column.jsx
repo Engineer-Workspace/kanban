@@ -3,12 +3,13 @@
  * Acts as a droppable area for drag-and-drop
  */
 
+import { useState, useRef, useEffect } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Plus, MoreVertical } from 'lucide-react'
+import { Plus, Edit2, Trash2, MoreVertical } from 'lucide-react'
 import TaskCard from './TaskCard'
 
-const COLUMN_COLORS = {
+const DEFAULT_COLUMN_COLORS = {
   'col-todo': 'bg-gray-400',
   'col-inprogress': 'bg-blue-500',
   'col-review': 'bg-amber-500',
@@ -19,43 +20,120 @@ export default function Column({
   column,
   tasks,
   currentUser,
+  canManageColumn = false,
   onEditTask,
   onDeleteTask,
   onAddTask,
+  onRenameColumn,
+  onDeleteColumn,
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: column.id,
   })
 
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef(null)
+
   const taskIds = tasks.map((t) => t.id)
-  const dotColor = COLUMN_COLORS[column.id] || 'bg-gray-400'
+  const dotColor = column.color || DEFAULT_COLUMN_COLORS[column.id] || 'bg-blue-500'
+  const hasTasks = tasks.length > 0
+
+  useEffect(() => {
+    const handleClick = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
 
   return (
-    <div className="flex flex-col w-72 sm:w-80 flex-shrink-0 bg-gray-100 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700 max-h-full">
+    <div className="flex flex-col w-72 sm:w-80 flex-shrink-0 bg-gray-100 dark:bg-gray-900/60 rounded-2xl border border-gray-200/80 dark:border-gray-800 max-h-full transition-all">
       {/* Column header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
-        <div className="flex items-center gap-2">
-          <span className={`w-2.5 h-2.5 rounded-full ${dotColor}`} />
-          <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+      <div className="flex items-center justify-between px-4 py-3.5 border-b border-gray-200/80 dark:border-gray-800">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`w-3 h-3 rounded-full flex-shrink-0 ${dotColor}`} />
+          <h3 className="text-sm font-bold text-gray-800 dark:text-gray-100 truncate">
             {column.name}
           </h3>
-          <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400">
+          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-200/70 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
             {tasks.length}
           </span>
         </div>
-        <button
-          onClick={() => onAddTask(column.id)}
-          className="p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-          title="Add task"
-        >
-          <Plus size={18} />
-        </button>
+
+        <div className="flex items-center gap-1">
+          {/* Add task icon button */}
+          <button
+            onClick={() => onAddTask(column.id)}
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-200/70 dark:hover:text-gray-200 dark:hover:bg-gray-800 transition-colors"
+            title="Add task to this panel"
+          >
+            <Plus size={18} />
+          </button>
+
+          {/* Admin / Owner Column Options Menu */}
+          {canManageColumn && (
+            <div className="relative" ref={menuRef}>
+              <button
+                onClick={() => setMenuOpen(!menuOpen)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-200/70 dark:hover:text-gray-200 dark:hover:bg-gray-800 transition-colors"
+                title="Panel settings"
+              >
+                <MoreVertical size={16} />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 bg-white dark:bg-gray-900 rounded-xl shadow-xl border border-gray-100 dark:border-gray-800 py-1.5 z-30 animate-fade-in">
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false)
+                      if (onRenameColumn) onRenameColumn(column)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                  >
+                    <Edit2 size={14} className="text-blue-500" />
+                    Rename Panel
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false)
+                      if (!hasTasks && onDeleteColumn) {
+                        onDeleteColumn(column)
+                      }
+                    }}
+                    disabled={hasTasks}
+                    className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium transition-colors ${
+                      hasTasks
+                        ? 'text-gray-400 dark:text-gray-600 cursor-not-allowed bg-gray-50/50 dark:bg-gray-800/30'
+                        : 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30'
+                    }`}
+                    title={
+                      hasTasks
+                        ? 'Cannot delete panel containing active tasks. Move or delete tasks first.'
+                        : 'Delete panel'
+                    }
+                  >
+                    <Trash2 size={14} />
+                    <span>Delete Panel</span>
+                    {hasTasks && (
+                      <span className="ml-auto text-[10px] uppercase font-semibold text-amber-500 bg-amber-50 dark:bg-amber-950/50 px-1.5 py-0.5 rounded">
+                        Not Empty
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Tasks area (droppable) */}
       <div
         ref={setNodeRef}
-        className={`flex-1 overflow-y-auto p-2 space-y-2 min-h-[100px] transition-colors ${
+        className={`column-task-list flex-1 overflow-y-auto p-2.5 min-h-[100px] transition-colors ${
           isOver ? 'dnd-over' : ''
         }`}
       >

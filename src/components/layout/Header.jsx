@@ -35,14 +35,14 @@ export default function Header() {
   const roleColor = user?.role ? ROLE_COLORS[user.role] : null
 
   return (
-    <header className="sticky top-0 z-40 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 shadow-sm">
-      <div className="flex items-center justify-between px-4 sm:px-6 h-16">
+    <header className="sticky top-0 z-40 bg-white/90 dark:bg-gray-900/90 backdrop-blur-md border-b border-gray-200/80 dark:border-gray-800 shadow-sm transition-colors">
+      <div className="flex items-center justify-between px-4 sm:px-6 h-16 max-w-7xl mx-auto">
         {/* Logo + Title */}
-        <Link to="/dashboard" className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-blue-600 text-white">
-            <Kanban size={22} />
+        <Link to="/dashboard" className="flex items-center gap-2.5 group">
+          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
+            <Kanban size={20} />
           </div>
-          <span className="text-lg font-bold text-gray-900 dark:text-white hidden sm:block">
+          <span className="text-lg font-bold text-gray-900 dark:text-white hidden sm:block tracking-tight">
             Kanban Flow
           </span>
         </Link>
@@ -53,20 +53,20 @@ export default function Header() {
           {user?.role && canManageUsers(user.role) && (
             <Link
               to="/admin/users"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             >
-              <Users size={18} />
-              <span className="hidden sm:block">Users</span>
+              <Users size={17} />
+              <span className="hidden sm:block">Manage Users</span>
             </Link>
           )}
 
           {/* Theme toggle */}
           <button
             onClick={toggleTheme}
-            className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            className="p-2.5 rounded-xl text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            {isDark ? <Sun size={20} /> : <Moon size={20} />}
+            {isDark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
 
           {/* User menu */}

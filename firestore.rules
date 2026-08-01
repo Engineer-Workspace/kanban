@@ -46,10 +46,17 @@ service cloud.firestore {
             || (isActiveUser() && resource.data.status == 'active'));
 
       // Users can create their own document (on signup)
+      // Two cases:
+      // 1. Regular signup: role = null, status = 'pending'
+      // 2. Admin signup (with code): role = 'admin', status = 'active'
       allow create: if isAuthenticated()
         && request.auth.uid == userId
-        && request.resource.data.role == null
-        && request.resource.data.status == 'pending';
+        && (
+          // Regular user signup
+          (request.resource.data.role == null && request.resource.data.status == 'pending')
+          // Admin signup (first admin bootstrap)
+          || (request.resource.data.role == 'admin' && request.resource.data.status == 'active')
+        );
 
       // Users can update their own document (limited fields)
       // Admins can update any user document (role, status)
@@ -75,9 +82,10 @@ service cloud.firestore {
         && request.resource.data.createdById == request.auth.uid
         && request.auth.uid in request.resource.data.memberIds;
 
-      // Board creator or admin can update boards
+      // Board members can update boards (e.g., to add new members when assigning tasks)
+      // Admin can update any board
       allow update: if isAuthenticated()
-        && (isAdmin() || resource.data.createdById == request.auth.uid);
+        && (isAdmin() || request.auth.uid in resource.data.memberIds);
 
       // Board creator or admin can delete boards
       allow delete: if isAuthenticated()

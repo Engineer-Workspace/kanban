@@ -2,11 +2,11 @@
 
 A full-featured Kanban board application with role-based access control (RBAC), built with React, Vite, Tailwind CSS, and Firebase.
 
-## 🌐 Live Demo
+## Live Demo
 
 **URL:** https://engineer-workspace.github.io/kanban/
 
-## ✨ Features
+## Features
 
 - **Multiple Boards** — Create and manage multiple Kanban boards with team members
 - **Drag & Drop** — Smooth drag-and-drop task management with `@dnd-kit`
@@ -20,7 +20,7 @@ A full-featured Kanban board application with role-based access control (RBAC), 
 - **Dark Mode** — Toggle between light and dark themes
 - **Real-time Sync** — All changes sync instantly via Firestore
 
-## 🔐 Role-Based Access Control (RBAC)
+## Role-Based Access Control (RBAC)
 
 ### Role Hierarchy
 
@@ -44,13 +44,13 @@ A full-featured Kanban board application with role-based access control (RBAC), 
 
 | Logged-in User ↓ \ Task Creator → | Admin | PM | TL | TC | TM |
 |:---|:---:|:---:|:---:|:---:|:---:|
-| **Administrator** | ✅ Full | ✅ Full | ✅ Full | ✅ Full | ✅ Full |
-| **Project Manager** | ❌ | ✅ Own | ✅ Full | ✅ Full | ✅ Full |
-| **Team Lead** | ❌ | ❌ | ✅ Own | ✅ Full | ✅ Full |
-| **Team Coordinator** | ❌ | ❌ | ❌ | ✅ Own | ✅ Full |
-| **Team Member** | ❌ | ❌ | ❌ | ❌ | ✅ Own |
+| **Administrator** | Full | Full | Full | Full | Full |
+| **Project Manager** | -- | Own | Full | Full | Full |
+| **Team Lead** | -- | -- | Own | Full | Full |
+| **Team Coordinator** | -- | -- | -- | Own | Full |
+| **Team Member** | -- | -- | -- | -- | Own |
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 - **Frontend:** React 19 + Vite 8
 - **Styling:** Tailwind CSS v4
@@ -60,7 +60,7 @@ A full-featured Kanban board application with role-based access control (RBAC), 
 - **Routing:** React Router v7 (HashRouter for GitHub Pages)
 - **Hosting:** GitHub Pages
 
-## 📦 Setup Instructions
+## Setup Instructions
 
 ### 1. Clone the Repository
 
@@ -122,7 +122,7 @@ npm run deploy
 
 This builds the project and pushes the `dist/` folder to the `gh-pages` branch.
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 kanban/
@@ -152,7 +152,7 @@ kanban/
 └── package.json
 ```
 
-## 🚀 Available Scripts
+## Available Scripts
 
 | Command | Description |
 |---------|-------------|
@@ -161,7 +161,7 @@ kanban/
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build + deploy to GitHub Pages |
 
-## 📝 Firestore Data Model
+## Firestore Data Model
 
 ```
 users/{uid}
@@ -177,13 +177,13 @@ tasks/{taskId}
   └── createdAt, updatedAt
 ```
 
-## 🔒 Security
+## Security
 
 - `.env` file is gitignored (never committed)
 - Firestore rules enforce RBAC at the database level
 - Users can only read/write data they're authorized for
 - Admin approval required for all new signups
 
-## 📄 License
+## License
 
 This project is private and proprietary.

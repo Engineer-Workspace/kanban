@@ -11,7 +11,6 @@ import {
   Square,
   GripVertical,
   AlertCircle,
-  User,
 } from 'lucide-react'
 import { toDate } from '../../lib/firestore'
 import { canDragTask, canEditTask, canDeleteTask, ROLE_COLORS, ROLE_LABELS } from '../../lib/rbac'
@@ -68,7 +67,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
   // Don't render drag handle if overlay (drag preview)
   if (isOverlay) {
     return (
-      <div className="task-card bg-white dark:bg-gray-800 rounded-lg shadow-md border border-gray-200 dark:border-gray-700 p-3 cursor-grabbing">
+      <div className="task-card bg-white dark:bg-gray-800 rounded-lg shadow-md border border-gray-200 dark:border-gray-700 p-3.5 cursor-grabbing">
         <CardContent
           task={task}
           dueDate={dueDate}
@@ -86,7 +85,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
     <div
       ref={setNodeRef}
       style={style}
-      className={`task-card group bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-3 ${
+      className={`task-card group bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-3.5 ${
         canDrag ? 'cursor-grab' : 'cursor-default'
       } ${isDragging ? 'dragging' : ''}`}
       onClick={() => canEdit && onEdit(task)}
@@ -234,7 +233,7 @@ function CardContent({
         {task.assignedToName && (
           <div className="flex items-center gap-1.5 ml-auto">
             <div
-              className="w-5 h-5 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-xs font-medium"
+              className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center text-white text-xs font-medium"
               title={task.assignedToName}
             >
               {task.assignedToName.charAt(0).toUpperCase()}

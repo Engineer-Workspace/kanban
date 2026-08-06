@@ -38,6 +38,7 @@ import Header from '../components/layout/Header'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import LiveDeadlineTimer from '../components/board/LiveDeadlineTimer'
 
 export default function Dashboard() {
   const navigate = useNavigate()
@@ -278,22 +279,10 @@ export default function Dashboard() {
                       </div>
                     )}
 
-                    {/* Due date */}
-                    {dueDate && (
-                      <span
-                        className={`flex items-center gap-1 text-xs ${
-                          isOverdue
-                            ? 'text-red-600 dark:text-red-400 font-medium'
-                            : 'text-gray-500 dark:text-gray-400'
-                        }`}
-                      >
-                        {isOverdue ? <AlertCircle size={12} /> : <Calendar size={12} />}
-                        {dueDate.toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                        })}
-                      </span>
-                    )}
+                    {/* Live Deadline Timer */}
+                    <div className="mt-2.5 pt-2 border-t border-gray-100 dark:border-gray-700/60 flex items-center justify-between">
+                      <LiveDeadlineTimer task={task} columns={boardMap[task.boardId]?.columns} size="compact" />
+                    </div>
                   </div>
                 )
               })}

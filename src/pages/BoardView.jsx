@@ -1,6 +1,7 @@
 /**
  * BoardView - Main Kanban board page with drag & drop
- * Shows columns, tasks, search/filter, and task management
+ * Features story-level deadline tracking, mandatory deadline prompt on move,
+ * color-coded deadline status filter, and live countdown timers.
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react'
@@ -24,6 +25,8 @@ import {
   Calendar,
   Tag as TagIcon,
   User as UserIcon,
+  Clock,
+  Plus,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import {
@@ -36,6 +39,7 @@ import {
   moveTask,
   reorderTasks,
   updateBoardColumns,
+  toTimestamp,
 } from '../lib/firestore'
 import { canDragTask, canDeleteTask, canEditBoard, ROLE_LABELS, ROLE_COLORS } from '../lib/rbac'
 import Header from '../components/layout/Header'
@@ -43,14 +47,20 @@ import Column from '../components/board/Column'
 import TaskCard from '../components/board/TaskCard'
 import TaskModal from '../components/board/TaskModal'
 import ColumnModal from '../components/board/ColumnModal'
+import DeadlinePromptModal from '../components/board/DeadlinePromptModal'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Button from '../components/ui/Button'
-import { Plus } from 'lucide-react'
+import {
+  getDeadlineStatus,
+  DEADLINE_CATEGORIES,
+  useDeadlineTicker,
+} from '../lib/deadlineUtils'
 
 export default function BoardView() {
   const { boardId } = useParams()
   const navigate = useNavigate()
   const { user } = useAuth()
+  const tick = useDeadlineTicker()
 
   const [board, setBoard] = useState(null)
   const [tasks, setTasks] = useState([])
@@ -63,12 +73,19 @@ export default function BoardView() {
   const [filterAssignee, setFilterAssignee] = useState('all')
   const [filterPriority, setFilterPriority] = useState('all')
   const [filterLabel, setFilterLabel] = useState('all')
+  const [filterDeadline, setFilterDeadline] = useState('all')
   const [showFilters, setShowFilters] = useState(false)
 
   // Task modal
   const [taskModalOpen, setTaskModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [defaultColumnId, setDefaultColumnId] = useState('')
+
+  // Deadline Prompt state for drag interception
+  const [deadlinePromptOpen, setDeadlinePromptOpen] = useState(false)
+  const [pendingTaskMove, setPendingTaskMove] = useState(null)
+  // Store original tasks snapshot for rollback on cancellation
+  const [originalTasksSnapshot, setOriginalTasksSnapshot] = useState(null)
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -118,7 +135,7 @@ export default function BoardView() {
     return unsub
   }, [boardId])
 
-  // Subscribe to all users (for assignee filter and task assignment)
+  // Subscribe to all users
   useEffect(() => {
     const unsub = subscribeToAllUsers((data) => {
       setAllUsers(data.filter((u) => u.status === 'active'))
@@ -139,7 +156,7 @@ export default function BoardView() {
     return Array.from(labelMap.values())
   }, [tasks])
 
-  // Filter tasks
+  // Filter tasks dynamically (including deadline status)
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
       // Search query
@@ -169,9 +186,17 @@ export default function BoardView() {
         if (!task.labels?.some((l) => l.id === filterLabel)) return false
       }
 
+      // Deadline Status Filter (Overdue, Deadline Day, Near Deadline, Normal)
+      if (filterDeadline !== 'all') {
+        const status = getDeadlineStatus(task, board?.columns, tick)
+        if (status !== filterDeadline) {
+          return false
+        }
+      }
+
       return true
     })
-  }, [tasks, searchQuery, filterAssignee, filterPriority, filterLabel])
+  }, [tasks, searchQuery, filterAssignee, filterPriority, filterLabel, filterDeadline, board?.columns, tick])
 
   // Group tasks by column
   const tasksByColumn = useMemo(() => {
@@ -198,6 +223,8 @@ export default function BoardView() {
   const handleDragStart = useCallback((event) => {
     const task = tasks.find((t) => t.id === event.active.id)
     setActiveTask(task)
+    // Save snapshot of tasks for rollback if canceled
+    setOriginalTasksSnapshot([...tasks])
   }, [tasks])
 
   // Handle drag over (for cross-column movement)
@@ -208,18 +235,14 @@ export default function BoardView() {
     const activeId = active.id
     const overId = over.id
 
-    // Find the task being dragged
     const activeTaskItem = tasks.find((t) => t.id === activeId)
     if (!activeTaskItem) return
 
-    // Check if user can drag this task
     if (!canDragTask(user, activeTaskItem)) return
 
-    // Determine if we're dropping over a column or a task
     const overColumn = board?.columns?.find((c) => c.id === overId)
     const overTask = tasks.find((t) => t.id === overId)
 
-    // If dropping over a different column, update the task's columnId
     let targetColumnId = activeTaskItem.columnId
     if (overColumn) {
       targetColumnId = overColumn.id
@@ -227,7 +250,6 @@ export default function BoardView() {
       targetColumnId = overTask.columnId
     }
 
-    // If column changed, update immediately for visual feedback
     if (targetColumnId !== activeTaskItem.columnId) {
       setTasks((prev) =>
         prev.map((t) =>
@@ -250,10 +272,8 @@ export default function BoardView() {
     const activeTaskItem = tasks.find((t) => t.id === activeId)
     if (!activeTaskItem) return
 
-    // Check permission
     if (!canDragTask(user, activeTaskItem)) return
 
-    // Determine target column
     const overColumn = board?.columns?.find((c) => c.id === overId)
     const overTask = tasks.find((t) => t.id === overId)
 
@@ -264,44 +284,65 @@ export default function BoardView() {
       targetColumnId = overTask.columnId
     }
 
-    // Get tasks in the target column (sorted by current order)
+    const targetColumn = board?.columns?.find((c) => c.id === targetColumnId)
+
+    // Calculate new order
     const columnTasks = tasks
       .filter((t) => t.columnId === targetColumnId && t.id !== activeId)
       .sort((a, b) => (a.order || 0) - (b.order || 0))
 
-    // Calculate new order
     let newOrder
     if (overTask && overTask.id !== activeId) {
       const overIndex = columnTasks.findIndex((t) => t.id === overTask.id)
       if (overIndex === -1) {
         newOrder = columnTasks.length
       } else {
-        // Insert before the over task
         newOrder = columnTasks[overIndex].order
-        // Shift tasks after the insertion point
         for (let i = overIndex; i < columnTasks.length; i++) {
           columnTasks[i].order = columnTasks[i].order + 1
         }
       }
     } else {
-      // Dropped at the end of the column (or empty column)
       newOrder = columnTasks.length
     }
 
+    // CHECK: If target column has trackDeadline enabled AND task does NOT have a dueDate
+    const isTargetTracking = targetColumn?.trackDeadline !== false
+    if (isTargetTracking && !activeTaskItem.dueDate) {
+      // Pause move & open DeadlinePromptModal
+      setPendingTaskMove({
+        task: activeTaskItem,
+        targetColumn,
+        targetColumnId,
+        newOrder,
+        columnTasks,
+      })
+      setDeadlinePromptOpen(true)
+      return
+    }
+
+    // Standard task move commit
+    await commitTaskMove(activeTaskItem.id, targetColumnId, newOrder, columnTasks)
+  }, [tasks, board, user])
+
+  // Helper: Commit task move to Firestore
+  const commitTaskMove = async (taskId, targetColumnId, newOrder, columnTasks, newDueDate = null) => {
     // Update local state
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === activeId
-          ? { ...t, columnId: targetColumnId, order: newOrder }
+        t.id === taskId
+          ? { ...t, columnId: targetColumnId, order: newOrder, ...(newDueDate ? { dueDate: newDueDate } : {}) }
           : t
       )
     )
 
-    // Persist to Firestore
     try {
-      await moveTask(activeId, targetColumnId, newOrder)
+      if (newDueDate) {
+        await updateTask(taskId, { dueDate: toTimestamp(newDueDate), columnId: targetColumnId, order: newOrder })
+      } else {
+        await moveTask(taskId, targetColumnId, newOrder)
+      }
 
-      // Reorder other affected tasks
       const tasksToUpdate = columnTasks
         .filter((t) => t.order !== tasks.find((orig) => orig.id === t.id)?.order)
         .map((t) => ({ id: t.id, order: t.order, columnId: targetColumnId }))
@@ -311,9 +352,32 @@ export default function BoardView() {
       }
     } catch (err) {
       console.error('Error moving task:', err)
-      // Revert on error by re-fetching
+      if (originalTasksSnapshot) {
+        setTasks(originalTasksSnapshot)
+      }
+    } finally {
+      setOriginalTasksSnapshot(null)
+      setPendingTaskMove(null)
     }
-  }, [tasks, board, user])
+  }
+
+  // Handle Deadline Prompt Confirmation
+  const handleConfirmDeadlinePrompt = async (selectedDueDate) => {
+    if (!pendingTaskMove) return
+    const { task, targetColumnId, newOrder, columnTasks } = pendingTaskMove
+    setDeadlinePromptOpen(false)
+    await commitTaskMove(task.id, targetColumnId, newOrder, columnTasks, selectedDueDate)
+  }
+
+  // Handle Deadline Prompt Cancellation (Rollback optimistically moved tasks)
+  const handleCancelDeadlinePrompt = () => {
+    setDeadlinePromptOpen(false)
+    if (originalTasksSnapshot) {
+      setTasks(originalTasksSnapshot) // Rollback local state
+    }
+    setOriginalTasksSnapshot(null)
+    setPendingTaskMove(null)
+  }
 
   // Task modal handlers
   const handleAddTask = (columnId) => {
@@ -330,10 +394,8 @@ export default function BoardView() {
 
   const handleSaveTask = async (taskData) => {
     if (editingTask) {
-      // Update existing task
       await updateTask(editingTask.id, taskData)
     } else {
-      // Create new task
       const maxOrder = Math.max(
         -1,
         ...tasks
@@ -378,17 +440,17 @@ export default function BoardView() {
     setColumnModalOpen(true)
   }
 
-  const handleSaveColumn = async ({ name, color }) => {
+  const handleSaveColumn = async ({ name, color, trackDeadline, createdById }) => {
     const currentColumns = board.columns || []
     let updatedColumns = []
 
     if (editingColumn) {
-      // Rename existing column
       updatedColumns = currentColumns.map((col) =>
-        col.id === editingColumn.id ? { ...col, name, color } : col
+        col.id === editingColumn.id
+          ? { ...col, name, color, trackDeadline, createdById: col.createdById || createdById || user.uid }
+          : col
       )
     } else {
-      // Add new column
       const newColId = `col-${Date.now()}`
       updatedColumns = [
         ...currentColumns,
@@ -396,6 +458,8 @@ export default function BoardView() {
           id: newColId,
           name,
           color,
+          trackDeadline,
+          createdById: user.uid,
           order: currentColumns.length,
         },
       ]
@@ -405,7 +469,6 @@ export default function BoardView() {
   }
 
   const handleDeleteColumnRequest = (column) => {
-    // Check if column contains any tasks
     const columnTasks = tasks.filter((t) => t.columnId === column.id)
     if (columnTasks.length > 0) {
       alert(
@@ -438,10 +501,11 @@ export default function BoardView() {
     setFilterAssignee('all')
     setFilterPriority('all')
     setFilterLabel('all')
+    setFilterDeadline('all')
   }
 
   const hasActiveFilters =
-    searchQuery || filterAssignee !== 'all' || filterPriority !== 'all' || filterLabel !== 'all'
+    searchQuery || filterAssignee !== 'all' || filterPriority !== 'all' || filterLabel !== 'all' || filterDeadline !== 'all'
 
   if (loading) {
     return (
@@ -526,7 +590,7 @@ export default function BoardView() {
               <span className="hidden sm:block">Filter</span>
               {hasActiveFilters && (
                 <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-xs">
-                  {[searchQuery, filterAssignee !== 'all', filterPriority !== 'all', filterLabel !== 'all'].filter(Boolean).length}
+                  {[searchQuery, filterAssignee !== 'all', filterPriority !== 'all', filterLabel !== 'all', filterDeadline !== 'all'].filter(Boolean).length}
                 </span>
               )}
             </button>
@@ -536,6 +600,22 @@ export default function BoardView() {
         {/* Filter panel */}
         {showFilters && (
           <div className="mt-4 flex flex-wrap items-center gap-3 pb-1">
+            {/* Deadline Status Filter */}
+            <div className="flex items-center gap-2">
+              <Clock size={14} className="text-blue-500" />
+              <select
+                value={filterDeadline}
+                onChange={(e) => setFilterDeadline(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+              >
+                <option value="all">All Deadline Statuses</option>
+                <option value={DEADLINE_CATEGORIES.OVERDUE}>🔴 Overdue Work</option>
+                <option value={DEADLINE_CATEGORIES.DEADLINE_DAY}>🟠 Deadline Day Work</option>
+                <option value={DEADLINE_CATEGORIES.NEAR_DEADLINE}>🟡 Near Deadline Work</option>
+                <option value={DEADLINE_CATEGORIES.NORMAL}>🟢 Normal Day Work</option>
+              </select>
+            </div>
+
             {/* Assignee filter */}
             <div className="flex items-center gap-2">
               <UserIcon size={14} className="text-gray-400" />
@@ -617,6 +697,7 @@ export default function BoardView() {
                 key={column.id}
                 column={column}
                 tasks={tasksByColumn[column.id] || []}
+                columns={board.columns}
                 currentUser={user}
                 canManageColumn={canManageColumns}
                 onEditTask={handleEditTask}
@@ -634,7 +715,7 @@ export default function BoardView() {
                 className="flex items-center justify-center gap-2 w-72 sm:w-80 flex-shrink-0 py-4 px-6 bg-white/60 dark:bg-gray-900/40 hover:bg-white dark:hover:bg-gray-900 border-2 border-dashed border-gray-300 dark:border-gray-700 hover:border-blue-500 dark:hover:border-blue-500 text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 rounded-2xl font-semibold text-sm transition-all shadow-sm group"
               >
                 <Plus size={18} className="group-hover:scale-110 transition-transform" />
-                <span>Add New Panel</span>
+                <span>Add New Story / Panel</span>
               </button>
             )}
           </div>
@@ -644,6 +725,7 @@ export default function BoardView() {
             {activeTask ? (
               <TaskCard
                 task={activeTask}
+                columns={board.columns}
                 currentUser={user}
                 isOverlay
               />
@@ -668,7 +750,7 @@ export default function BoardView() {
         defaultColumnId={defaultColumnId}
       />
 
-      {/* Column / Panel Modal (Add / Rename) */}
+      {/* Column / Panel Modal (Add / Edit) */}
       <ColumnModal
         isOpen={columnModalOpen}
         onClose={() => {
@@ -677,6 +759,17 @@ export default function BoardView() {
         }}
         onSave={handleSaveColumn}
         column={editingColumn}
+        currentUser={user}
+        board={board}
+      />
+
+      {/* Deadline Prompt Modal for Drag Interception */}
+      <DeadlinePromptModal
+        isOpen={deadlinePromptOpen}
+        task={pendingTaskMove?.task}
+        targetColumn={pendingTaskMove?.targetColumn}
+        onConfirm={handleConfirmDeadlinePrompt}
+        onCancel={handleCancelDeadlinePrompt}
       />
 
       {/* Task Delete Confirmation */}

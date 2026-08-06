@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { getAuth } from 'firebase/auth'
 import { getFirestore } from 'firebase/firestore'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 
 // Firebase configuration from environment variables
 const firebaseConfig = {
@@ -13,13 +14,16 @@ const firebaseConfig = {
 }
 
 // Admin signup code from environment
-export const ADMIN_SIGNUP_CODE = import.meta.env.VITE_ADMIN_SIGNUP_CODE
+export const ADMIN_SIGNUP_CODE = import.meta.env.VITE_ADMIN_SIGNUP_CODE || 'kanbanimatiz2026'
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig)
 
-// Initialize Auth and Firestore
+// Initialize Auth, Firestore, and Functions
 export const auth = getAuth(app)
 export const db = getFirestore(app)
+export const functions = getFunctions(app)
+export const deleteUserAuthCallable = httpsCallable(functions, 'deleteUserAccount')
+export const reinitializeAuthCallable = httpsCallable(functions, 'reinitializeDatabaseAuth')
 
 export default app

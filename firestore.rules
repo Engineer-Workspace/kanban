@@ -118,10 +118,10 @@ service cloud.firestore {
           || isAdmin()
           // Higher role can update lower role's tasks
           || (isHigherRole(getUserRole(), resource.data.createdByRole))
-          // Assignee can only update columnId and order (status/move only)
+          // Assignee can update columnId, order, dueDate, and updatedAt
           || (resource.data.assignedToId == request.auth.uid
               && request.resource.data.diff(resource.data).affectedKeys()
-                  .hasOnly(['columnId', 'order', 'updatedAt']))
+                  .hasOnly(['columnId', 'order', 'dueDate', 'updatedAt']))
         );
 
       // Delete rules:

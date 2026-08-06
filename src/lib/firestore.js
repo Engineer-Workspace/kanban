@@ -14,12 +14,11 @@ import {
   addDoc,
   query,
   where,
-  orderBy,
   onSnapshot,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore'
-import { db } from './firebase'
+import { db, deleteUserAuthCallable, reinitializeAuthCallable } from './firebase'
 import { ROLES } from './rbac'
 
 /* ============================================================
@@ -445,11 +444,91 @@ export async function reorderTasks(tasks) {
 
 /**
  * Delete a user document (Admin only)
- * @param {string} uid
+ * Prevents deleting admin accounts and cleans up user references in boards and tasks.
+ * @param {string} uid - Target user ID
  */
 export async function deleteUserDocument(uid) {
   const userRef = doc(db, 'users', uid)
+  const snap = await getDoc(userRef)
+  
+  if (snap.exists()) {
+    const userData = snap.data()
+    if (userData.role === ROLES.ADMIN) {
+      throw new Error('Administrator accounts cannot be deleted.')
+    }
+  }
+
+  // 1. Attempt to delete user account from Firebase Auth via Cloud Function
+  try {
+    await deleteUserAuthCallable({ targetUid: uid })
+  } catch (authErr) {
+    console.warn('Firebase Auth user deletion notice:', authErr)
+  }
+
+  // 2. Delete user document from Firestore users collection
   await deleteDoc(userRef)
+
+  // 2. Clean up user from boards memberIds
+  try {
+    const boardsRef = collection(db, 'boards')
+    const boardsSnap = await getDocs(query(boardsRef, where('memberIds', 'array-contains', uid)))
+    for (const bDoc of boardsSnap.docs) {
+      const bData = bDoc.data()
+      const updatedMembers = (bData.memberIds || []).filter((id) => id !== uid)
+      await updateDoc(bDoc.ref, { memberIds: updatedMembers, updatedAt: serverTimestamp() })
+    }
+  } catch (err) {
+    console.error('Error cleaning up user from boards:', err)
+  }
+
+  // 3. Clean up user assigned tasks
+  try {
+    const tasksRef = collection(db, 'tasks')
+    const tasksSnap = await getDocs(query(tasksRef, where('assignedToId', '==', uid)))
+    for (const tDoc of tasksSnap.docs) {
+      await updateDoc(tDoc.ref, {
+        assignedToId: null,
+        assignedToName: null,
+        assignedToRole: null,
+        updatedAt: serverTimestamp(),
+      })
+    }
+  } catch (err) {
+    console.error('Error cleaning up user from tasks:', err)
+  }
+}
+
+/**
+ * Reinitialize / Factory Reset the database
+ * Clears all boards, tasks, and non-admin users from BOTH Firebase Auth and Firestore database
+ * @param {string} currentAdminUid - UID of current performing admin
+ */
+export async function reinitializeDatabase(currentAdminUid) {
+  // 1. Delete non-admin users from Firebase Auth via Cloud Function
+  try {
+    await reinitializeAuthCallable()
+  } catch (authErr) {
+    console.warn('Firebase Auth bulk deletion notice:', authErr)
+  }
+
+  // 2. Delete non-admin users from Firestore (and call deleteUserDocument for each)
+  const usersSnap = await getDocs(collection(db, 'users'))
+  const userDeletions = usersSnap.docs
+    .filter((d) => d.id !== currentAdminUid)
+    .map((d) => deleteUserDocument(d.id).catch(() => deleteDoc(d.ref)))
+  await Promise.all(userDeletions)
+
+  // 3. Delete all tasks
+  const tasksSnap = await getDocs(collection(db, 'tasks'))
+  await Promise.all(tasksSnap.docs.map((d) => deleteDoc(d.ref)))
+
+  // 4. Delete all boards
+  const boardsSnap = await getDocs(collection(db, 'boards'))
+  await Promise.all(boardsSnap.docs.map((d) => deleteDoc(d.ref)))
+
+  // 5. Clear backup settings
+  const configRef = doc(db, 'settings', 'backup_config')
+  await deleteDoc(configRef).catch(() => {})
 }
 
 /* ============================================================
@@ -611,9 +690,27 @@ export function subscribeToBackupConfig(callback) {
  */
 export function toDate(timestamp) {
   if (!timestamp) return null
-  if (timestamp instanceof Date) return timestamp
-  if (timestamp?.toDate) return timestamp.toDate()
-  if (typeof timestamp === 'string') return new Date(timestamp)
+  if (timestamp instanceof Date) return isNaN(timestamp.getTime()) ? null : timestamp
+  if (typeof timestamp?.toDate === 'function') {
+    try {
+      const d = timestamp.toDate()
+      return isNaN(d?.getTime?.()) ? null : d
+    } catch {
+      // fallback if toDate fails on pending snapshot
+    }
+  }
+  if (typeof timestamp === 'object' && timestamp?.seconds !== undefined) {
+    const d = new Date(timestamp.seconds * 1000)
+    return isNaN(d.getTime()) ? null : d
+  }
+  if (typeof timestamp === 'number') {
+    const d = new Date(timestamp)
+    return isNaN(d.getTime()) ? null : d
+  }
+  if (typeof timestamp === 'string') {
+    const d = new Date(timestamp)
+    return isNaN(d.getTime()) ? null : d
+  }
   return null
 }
 

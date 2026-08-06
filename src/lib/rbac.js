@@ -45,8 +45,9 @@ export const ROLE_LABELS = {
   [ROLES.TEAM_MEMBER]: 'Researcher',
 }
 
-// Roles available for selection during signup (excludes Admin)
+// Roles available for selection during signup (includes Admin, which requires passcode)
 export const SIGNUP_ROLES = [
+  ROLES.ADMIN,
   ROLES.PROJECT_MANAGER,
   ROLES.TEAM_LEAD,
   ROLES.TEAM_COORDINATOR,

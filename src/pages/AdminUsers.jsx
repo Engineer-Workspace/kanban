@@ -344,7 +344,6 @@ export default function AdminUsers() {
                                 className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
                               >
                                 {SIGNUP_ROLES.map((role) => {
-                                  const rc = ROLE_COLORS[role]
                                   return (
                                     <option key={role} value={role}>
                                       {ROLE_LABELS[role]}
@@ -423,8 +422,12 @@ export default function AdminUsers() {
                                 </Button>
                               )}
 
-                              {/* Delete user button (disabled for self) */}
-                              {!isCurrentUser ? (
+                              {/* Delete user button (disabled for admins and self) */}
+                              {u.role === ROLES.ADMIN ? (
+                                <span className="text-xs font-semibold text-purple-600 dark:text-purple-400 px-2.5 py-1 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 rounded-md">
+                                  {isCurrentUser ? 'You (Admin)' : 'Protected Admin'}
+                                </span>
+                              ) : (
                                 <Button
                                   size="sm"
                                   variant="danger"
@@ -433,10 +436,6 @@ export default function AdminUsers() {
                                 >
                                   <Trash2 size={14} />
                                 </Button>
-                              ) : (
-                                <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 px-2">
-                                  You
-                                </span>
                               )}
                             </div>
                           )}
@@ -479,7 +478,7 @@ export default function AdminUsers() {
                         </div>
                       </div>
 
-                      {!isCurrentUser && (
+                      {u.role !== ROLES.ADMIN && (
                         <button
                           onClick={() => setDeleteUserTarget(u)}
                           className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"

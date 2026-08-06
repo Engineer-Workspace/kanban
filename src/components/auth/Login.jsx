@@ -10,12 +10,14 @@ import Button from '../ui/Button'
 
 export default function Login() {
   const navigate = useNavigate()
-  const { login } = useAuth()
+  const { login, authError } = useAuth()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const activeError = error || authError
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -56,10 +58,10 @@ export default function Login() {
 
         {/* Form card */}
         <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-xl dark:shadow-2xl border border-gray-100 dark:border-gray-800 p-8 sm:p-10 transition-all">
-          {error && (
+          {activeError && (
             <div className="mb-6 flex items-center gap-2.5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 text-sm font-medium">
               <AlertCircle size={18} className="flex-shrink-0" />
-              <span>{error}</span>
+              <span>{activeError}</span>
             </div>
           )}
 

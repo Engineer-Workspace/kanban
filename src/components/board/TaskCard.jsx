@@ -1,19 +1,19 @@
 /**
  * TaskCard - Individual task card with drag-and-drop support
- * Shows task title, labels, due date, assignee, subtask progress
+ * Shows task title, labels, priority, subtasks, assignee, and color-coded live deadline timer.
  */
 
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
-  Calendar,
   CheckSquare,
   Square,
   GripVertical,
-  AlertCircle,
 } from 'lucide-react'
 import { toDate } from '../../lib/firestore'
 import { canDragTask, canEditTask, canDeleteTask, ROLE_COLORS, ROLE_LABELS } from '../../lib/rbac'
+import LiveDeadlineTimer from './LiveDeadlineTimer'
+import { getDeadlineStatus, DEADLINE_COLOR_CONFIG } from '../../lib/deadlineUtils'
 
 const PRIORITY_COLORS = {
   low: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300',
@@ -29,7 +29,7 @@ const PRIORITY_LABELS = {
   urgent: 'Urgent',
 }
 
-export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverlay }) {
+export default function TaskCard({ task, columns = [], currentUser, onEdit, onDelete, isOverlay }) {
   const canDrag = canDragTask(currentUser, task)
   const canEdit = canEditTask(currentUser, task)
   const canDelete = canDeleteTask(currentUser, task)
@@ -52,27 +52,21 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
     opacity: isDragging ? 0.5 : 1,
   }
 
-  const dueDate = toDate(task.dueDate)
-  const isOverdue = dueDate && dueDate < new Date() && task.columnId !== 'col-done'
-  const isDueSoon =
-    dueDate &&
-    !isOverdue &&
-    dueDate.getTime() - new Date().getTime() < 3 * 24 * 60 * 60 * 1000 // 3 days
+  const status = getDeadlineStatus(task, columns)
+  const deadlineConfig = DEADLINE_COLOR_CONFIG[status] || DEADLINE_COLOR_CONFIG.untracked
+  const cardBorderClass = deadlineConfig.cardBorder || ''
 
   const completedSubtasks = task.subtasks?.filter((s) => s.completed)?.length || 0
   const totalSubtasks = task.subtasks?.length || 0
 
   const assigneeColor = task.assignedToRole ? ROLE_COLORS[task.assignedToRole] : null
 
-  // Don't render drag handle if overlay (drag preview)
   if (isOverlay) {
     return (
-      <div className="task-card bg-white dark:bg-gray-800 rounded-lg shadow-md border border-gray-200 dark:border-gray-700 p-3.5 cursor-grabbing">
+      <div className={`task-card bg-white dark:bg-gray-800 rounded-lg shadow-md border border-gray-200 dark:border-gray-700 p-3.5 cursor-grabbing ${cardBorderClass}`}>
         <CardContent
           task={task}
-          dueDate={dueDate}
-          isOverdue={isOverdue}
-          isDueSoon={isDueSoon}
+          columns={columns}
           completedSubtasks={completedSubtasks}
           totalSubtasks={totalSubtasks}
           assigneeColor={assigneeColor}
@@ -87,7 +81,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
       style={style}
       className={`task-card group bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-3.5 ${
         canDrag ? 'cursor-grab' : 'cursor-default'
-      } ${isDragging ? 'dragging' : ''}`}
+      } ${isDragging ? 'dragging' : ''} ${cardBorderClass}`}
       onClick={() => canEdit && onEdit(task)}
     >
       <div className="flex items-start gap-2">
@@ -97,7 +91,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
-            className="mt-0.5 text-gray-300 dark:text-gray-600 hover:text-gray-500 dark:hover:text-gray-400 cursor-grab active:cursor-grabbing touch-none"
+            className="mt-0.5 text-gray-300 dark:text-gray-600 hover:text-gray-500 dark:hover:text-gray-400 cursor-grab active:cursor-grabbing touch-none flex-shrink-0"
           >
             <GripVertical size={16} />
           </button>
@@ -107,9 +101,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
         <div className="flex-1 min-w-0">
           <CardContent
             task={task}
-            dueDate={dueDate}
-            isOverdue={isOverdue}
-            isDueSoon={isDueSoon}
+            columns={columns}
             completedSubtasks={completedSubtasks}
             totalSubtasks={totalSubtasks}
             assigneeColor={assigneeColor}
@@ -126,7 +118,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
                 e.stopPropagation()
                 onEdit(task)
               }}
-              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
               Edit
             </button>
@@ -138,7 +130,7 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
                 e.stopPropagation()
                 onDelete(task)
               }}
-              className="text-xs text-red-600 dark:text-red-400 hover:underline"
+              className="text-xs text-red-600 dark:text-red-400 hover:underline font-medium"
             >
               Delete
             </button>
@@ -149,33 +141,31 @@ export default function TaskCard({ task, currentUser, onEdit, onDelete, isOverla
   )
 }
 
-/**
- * Card content (shared between normal and overlay render)
- */
 function CardContent({
   task,
-  dueDate,
-  isOverdue,
-  isDueSoon,
+  columns,
   completedSubtasks,
   totalSubtasks,
   assigneeColor,
 }) {
   return (
     <>
-      {/* Priority indicator */}
-      {task.priority && task.priority !== 'low' && (
-        <div className="flex items-center gap-1 mb-1.5">
+      {/* Priority & Deadline Timer header row */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+        {task.priority && task.priority !== 'low' ? (
           <span
-            className={`px-1.5 py-0.5 rounded text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}
+            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${PRIORITY_COLORS[task.priority]}`}
           >
             {PRIORITY_LABELS[task.priority]}
           </span>
-        </div>
-      )}
+        ) : <span />}
+
+        {/* Live Deadline Timer */}
+        <LiveDeadlineTimer task={task} columns={columns} size="compact" />
+      </div>
 
       {/* Title */}
-      <p className="text-sm font-medium text-gray-900 dark:text-white mb-2 break-words">
+      <p className="text-sm font-medium text-gray-900 dark:text-white mb-2 break-words leading-snug">
         {task.title}
       </p>
 
@@ -185,7 +175,7 @@ function CardContent({
           {task.labels.map((label) => (
             <span
               key={label.id}
-              className="label-badge"
+              className="label-badge text-[10px] px-1.5 py-0.5 font-medium rounded"
               style={{
                 backgroundColor: `${label.color}20`,
                 color: label.color,
@@ -211,45 +201,26 @@ function CardContent({
         </div>
       )}
 
-      {/* Footer: due date + assignee */}
-      <div className="flex items-center justify-between gap-2 mt-2">
-        {/* Due date */}
-        {dueDate && (
-          <span
-            className={`flex items-center gap-1 text-xs ${
-              isOverdue
-                ? 'text-red-600 dark:text-red-400 font-medium'
-                : isDueSoon
-                ? 'text-orange-600 dark:text-orange-400'
-                : 'text-gray-500 dark:text-gray-400'
-            }`}
+      {/* Footer: Assignee */}
+      {task.assignedToName && (
+        <div className="flex items-center justify-end gap-1.5 mt-2 pt-1 border-t border-gray-50 dark:border-gray-800">
+          <div
+            className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center text-white text-[10px] font-semibold"
+            title={task.assignedToName}
           >
-            {isOverdue ? <AlertCircle size={12} /> : <Calendar size={12} />}
-            {dueDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-          </span>
-        )}
-
-        {/* Assignee */}
-        {task.assignedToName && (
-          <div className="flex items-center gap-1.5 ml-auto">
-            <div
-              className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center text-white text-xs font-medium"
-              title={task.assignedToName}
-            >
-              {task.assignedToName.charAt(0).toUpperCase()}
-            </div>
-            <span className="text-xs text-gray-500 dark:text-gray-400 hidden sm:block">
-              {task.assignedToName}
-            </span>
-            {task.assignedToRole && assigneeColor && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${assigneeColor.dot}`}
-                title={ROLE_LABELS[task.assignedToRole]}
-              />
-            )}
+            {task.assignedToName.charAt(0).toUpperCase()}
           </div>
-        )}
-      </div>
+          <span className="text-xs text-gray-600 dark:text-gray-400 truncate max-w-[100px]">
+            {task.assignedToName}
+          </span>
+          {task.assignedToRole && assigneeColor && (
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${assigneeColor.dot}`}
+              title={ROLE_LABELS[task.assignedToRole]}
+            />
+          )}
+        </div>
+      )}
     </>
   )
 }

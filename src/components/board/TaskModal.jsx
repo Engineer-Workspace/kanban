@@ -9,6 +9,7 @@ import Modal from '../ui/Modal'
 import Button from '../ui/Button'
 import { getAssignableUsers, ROLE_LABELS, canEditTask } from '../../lib/rbac'
 import { toTimestamp, toDate } from '../../lib/firestore'
+import LiveDeadlineTimer from './LiveDeadlineTimer'
 
 const LABEL_COLORS = [
   '#3b82f6', // blue
@@ -27,6 +28,25 @@ const PRIORITIES = [
   { value: 'high', label: 'High', color: 'bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-300' },
   { value: 'urgent', label: 'Urgent', color: 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300' },
 ]
+
+const formatDateTimeLocal = (date) => {
+  const d = toDate(date)
+  if (!d || isNaN(d.getTime())) return ''
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  
+  let hours = d.getHours()
+  let minutes = d.getMinutes()
+  if (hours === 0 && minutes === 0 && d.getSeconds() === 0) {
+    hours = 18
+    minutes = 30
+  }
+  
+  const hStr = String(hours).padStart(2, '0')
+  const mStr = String(minutes).padStart(2, '0')
+  return `${year}-${month}-${day}T${hStr}:${mStr}`
+}
 
 export default function TaskModal({
   isOpen,
@@ -47,6 +67,7 @@ export default function TaskModal({
   const [columnId, setColumnId] = useState(defaultColumnId || '')
   const [assignedToId, setAssignedToId] = useState('')
   const [dueDate, setDueDate] = useState('')
+  const [dueTime, setDueTime] = useState('18:30')
   const [priority, setPriority] = useState('medium')
   const [labels, setLabels] = useState([])
   const [subtasks, setSubtasks] = useState([])
@@ -62,8 +83,21 @@ export default function TaskModal({
       setDescription(task.description || '')
       setColumnId(task.columnId || defaultColumnId || '')
       setAssignedToId(task.assignedToId || '')
+      
       const d = toDate(task.dueDate)
-      setDueDate(d ? d.toISOString().split('T')[0] : '')
+      if (d && !isNaN(d.getTime())) {
+        const year = d.getFullYear()
+        const month = String(d.getMonth() + 1).padStart(2, '0')
+        const day = String(d.getDate()).padStart(2, '0')
+        const hours = String(d.getHours()).padStart(2, '0')
+        const minutes = String(d.getMinutes()).padStart(2, '0')
+        setDueDate(`${year}-${month}-${day}`)
+        setDueTime(`${hours}:${minutes}`)
+      } else {
+        setDueDate('')
+        setDueTime('18:30')
+      }
+
       setPriority(task.priority || 'medium')
       setLabels(task.labels || [])
       setSubtasks(task.subtasks || [])
@@ -71,9 +105,10 @@ export default function TaskModal({
       // Reset for create mode
       setTitle('')
       setDescription('')
-      setColumnId(defaultColumnId || '')
+      setColumnId(defaultColumnId || boardColumns?.[0]?.id || '')
       setAssignedToId(currentUser?.uid || '')
       setDueDate('')
+      setDueTime('18:30')
       setPriority('medium')
       setLabels([])
       setSubtasks([])
@@ -81,7 +116,7 @@ export default function TaskModal({
     setNewSubtask('')
     setNewLabelName('')
     setNewLabelColor(LABEL_COLORS[0])
-  }, [task, isOpen, defaultColumnId, currentUser])
+  }, [task, isOpen, defaultColumnId, currentUser, boardColumns])
 
   const assignableUsers = getAssignableUsers(currentUser?.role, allUsers)
 
@@ -123,14 +158,24 @@ export default function TaskModal({
     setSaving(true)
     const assignee = allUsers.find((u) => u.uid === assignedToId)
 
+    const targetColId = columnId || defaultColumnId || boardColumns?.[0]?.id
+
+    let targetDueDate = null
+    if (dueDate) {
+      const [hours, minutes] = (dueTime || '18:30').split(':')
+      const d = new Date(dueDate)
+      d.setHours(parseInt(hours || '18', 10), parseInt(minutes || '30', 10), 0, 0)
+      targetDueDate = d
+    }
+
     const taskData = {
       title: title.trim(),
       description: description.trim(),
-      columnId,
+      columnId: targetColId,
       assignedToId: assignedToId || null,
       assignedToName: assignee?.displayName || null,
       assignedToRole: assignee?.role || null,
-      dueDate: toTimestamp(dueDate || null),
+      dueDate: toTimestamp(targetDueDate),
       priority,
       labels,
       subtasks,
@@ -155,6 +200,14 @@ export default function TaskModal({
       size="lg"
     >
       <div className="space-y-5">
+        {/* Live Deadline Badge if editing */}
+        {isEditMode && task?.dueDate && (
+          <div className="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700">
+            <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">Live Deadline Status:</span>
+            <LiveDeadlineTimer task={task} columns={boardColumns} size="normal" />
+          </div>
+        )}
+
         {/* Title */}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300 mb-1.5">
@@ -252,18 +305,32 @@ export default function TaskModal({
             )}
           </div>
 
-          {/* Due Date */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300 mb-1.5">
-              Due Date
-            </label>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              disabled={!canEdit}
-              className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800 text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-800 focus:border-blue-500 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all text-sm disabled:opacity-60"
-            />
+          {/* Due Date & Time */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300 mb-1.5 flex items-center gap-1">
+                <Tag size={12} className="hidden sm:inline" /> Due Date
+              </label>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                disabled={!canEdit}
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800 text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-800 focus:border-blue-500 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all text-sm disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300 mb-1.5 flex items-center gap-1">
+                Due Time
+              </label>
+              <input
+                type="time"
+                value={dueTime}
+                onChange={(e) => setDueTime(e.target.value)}
+                disabled={!canEdit}
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800 text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-800 focus:border-blue-500 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all text-sm disabled:opacity-60"
+              />
+            </div>
           </div>
         </div>
 

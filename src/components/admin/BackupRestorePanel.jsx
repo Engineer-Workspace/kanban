@@ -23,6 +23,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import {
   exportFullDatabaseBackup,
   importFullDatabaseRestore,
+  reinitializeDatabase,
   saveBackupScheduleConfig,
   subscribeToBackupConfig,
   toDate,
@@ -37,7 +38,7 @@ const SCHEDULE_OPTIONS = [
 ]
 
 export default function BackupRestorePanel({ currentUser }) {
-  const [scheduleConfig, setScheduleConfig] = useState(null)
+  const [_scheduleConfig, setScheduleConfig] = useState(null)
   const [frequency, setFrequency] = useState('everyday')
   const [savingConfig, setSavingConfig] = useState(false)
 
@@ -52,6 +53,11 @@ export default function BackupRestorePanel({ currentUser }) {
   const [showRestoreModal, setShowRestoreModal] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [restoreSuccess, setRestoreSuccess] = useState('')
+
+  // Reinitialize state
+  const [showReinitModal, setShowReinitModal] = useState(false)
+  const [reinitializing, setReinitializing] = useState(false)
+  const [reinitSuccess, setReinitSuccess] = useState('')
 
   // Subscribe to backup config
   useEffect(() => {
@@ -162,6 +168,22 @@ export default function BackupRestorePanel({ currentUser }) {
       alert('Failed to restore database from backup file.')
     } finally {
       setRestoring(false)
+    }
+  }
+
+  // Execute database reinitialization
+  const handleExecuteReinit = async () => {
+    setReinitializing(true)
+    setReinitSuccess('')
+    try {
+      await reinitializeDatabase(currentUser?.uid)
+      setReinitSuccess('Database has been successfully reinitialized! All boards, tasks, and non-admin users have been cleared.')
+      setShowReinitModal(false)
+    } catch (err) {
+      console.error('Error reinitializing database:', err)
+      alert('Failed to reinitialize database: ' + err.message)
+    } finally {
+      setReinitializing(false)
     }
   }
 
@@ -370,7 +392,46 @@ export default function BackupRestorePanel({ currentUser }) {
         )}
       </div>
 
-      {/* Confirmation Modal */}
+      {/* Reinitialize Database Card */}
+      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 sm:p-8 border border-red-200 dark:border-red-900/50 shadow-sm">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-950/60 flex items-center justify-center">
+            <AlertTriangle size={20} className="text-red-600 dark:text-red-400" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+              Reinitialize Database (Factory Reset)
+            </h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Clear all boards, tasks, and non-admin users to reset the database to an initial clean state
+            </p>
+          </div>
+        </div>
+
+        {reinitSuccess && (
+          <div className="mb-6 flex items-center gap-2.5 p-4 rounded-xl bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-900/50 text-green-700 dark:text-green-300 text-sm font-medium">
+            <CheckCircle2 size={20} className="flex-shrink-0" />
+            <span>{reinitSuccess}</span>
+          </div>
+        )}
+
+        <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-6">
+          <strong>Warning:</strong> Reinitializing the database will permanently delete all created boards, column cards, tasks, and registered user profiles (except your active Administrator account). This action cannot be undone unless you have taken a JSON backup snapshot.
+        </p>
+
+        <div className="flex justify-end">
+          <Button
+            variant="danger"
+            onClick={() => setShowReinitModal(true)}
+            className="py-2.5 px-5 text-sm font-semibold"
+          >
+            <RefreshCw size={16} />
+            Reinitialize Database Now
+          </Button>
+        </div>
+      </div>
+
+      {/* Restore Confirmation Modal */}
       <ConfirmDialog
         isOpen={showRestoreModal}
         onClose={() => setShowRestoreModal(false)}
@@ -379,6 +440,17 @@ export default function BackupRestorePanel({ currentUser }) {
         message="Are you sure you want to restore the database from this backup file? This will overwrite or update existing users, boards, and tasks with the snapshot data."
         confirmText="Yes, Restore Now"
         loading={restoring}
+      />
+
+      {/* Reinitialize Confirmation Modal */}
+      <ConfirmDialog
+        isOpen={showReinitModal}
+        onClose={() => setShowReinitModal(false)}
+        onConfirm={handleExecuteReinit}
+        title="Reinitialize Database"
+        message="DANGER: Are you sure you want to REINITIALIZE the entire database? All boards, tasks, and user profiles will be permanently cleared from Firestore. Your admin account will remain active."
+        confirmText="Yes, Reinitialize Database"
+        loading={reinitializing}
       />
     </div>
   )

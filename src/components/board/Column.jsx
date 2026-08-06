@@ -1,12 +1,12 @@
 /**
- * Column - Kanban board column that holds task cards
+ * Column - Kanban board column / story panel that holds task cards
  * Acts as a droppable area for drag-and-drop
  */
 
 import { useState, useRef, useEffect } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Plus, Edit2, Trash2, MoreVertical } from 'lucide-react'
+import { Plus, Edit2, Trash2, MoreVertical, Clock } from 'lucide-react'
 import TaskCard from './TaskCard'
 
 const DEFAULT_COLUMN_COLORS = {
@@ -19,6 +19,7 @@ const DEFAULT_COLUMN_COLORS = {
 export default function Column({
   column,
   tasks,
+  columns = [],
   currentUser,
   canManageColumn = false,
   onEditTask,
@@ -37,6 +38,7 @@ export default function Column({
   const taskIds = tasks.map((t) => t.id)
   const dotColor = column.color || DEFAULT_COLUMN_COLORS[column.id] || 'bg-blue-500'
   const hasTasks = tasks.length > 0
+  const isTracking = column.trackDeadline !== false
 
   useEffect(() => {
     const handleClick = (e) => {
@@ -51,15 +53,31 @@ export default function Column({
   return (
     <div className="flex flex-col w-72 sm:w-80 flex-shrink-0 bg-gray-100 dark:bg-gray-900/60 rounded-2xl border border-gray-200/80 dark:border-gray-800 max-h-full transition-all">
       {/* Column header */}
-      <div className="flex items-center justify-between px-4 py-3.5 border-b border-gray-200/80 dark:border-gray-800">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200/80 dark:border-gray-800">
+        <div className="flex items-center gap-2 min-w-0">
           <span className={`w-3 h-3 rounded-full flex-shrink-0 ${dotColor}`} />
           <h3 className="text-sm font-bold text-gray-800 dark:text-gray-100 truncate">
             {column.name}
           </h3>
-          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-200/70 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-200/70 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex-shrink-0">
             {tasks.length}
           </span>
+          {/* Tracking indicator badge */}
+          {isTracking ? (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex-shrink-0"
+              title="Deadline Tracking Enabled"
+            >
+              <Clock size={10} className="animate-pulse" /> On
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-200/60 dark:bg-gray-800 text-gray-500 dark:text-gray-400 flex-shrink-0"
+              title="Deadline Tracking Disabled"
+            >
+              Off
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -93,7 +111,7 @@ export default function Column({
                     className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                   >
                     <Edit2 size={14} className="text-blue-500" />
-                    Rename Panel
+                    Edit Story / Settings
                   </button>
 
                   <button
@@ -142,6 +160,7 @@ export default function Column({
             <TaskCard
               key={task.id}
               task={task}
+              columns={columns}
               currentUser={currentUser}
               onEdit={onEditTask}
               onDelete={onDeleteTask}
